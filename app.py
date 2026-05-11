@@ -3,8 +3,43 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import os
+import pathlib
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
+
+# --- FUNÇÕES DE PLOTAGEM ---
+def criar_grafico_historico(df_pais, df_regiao, pais_selecionado, continente_pais):
+    fig_hist = go.Figure()
+
+    # Linha do País
+    fig_hist.add_trace(go.Scatter(
+        x=df_pais['ano'], y=df_pais['CPI_Score'],
+        mode='lines+markers', name=pais_selecionado,
+        line=dict(color='blue', width=4)
+    ))
+
+    # Média da Região (Contexto)
+    fig_hist.add_trace(go.Scatter(
+        x=df_regiao['ano'], y=df_regiao['CPI_Score'],
+        mode='lines', name=f"Média {continente_pais}",
+        line=dict(color='gray', dash='dot')
+    ))
+
+    fig_hist.update_layout(title=f"Evolução Histórica: {pais_selecionado} vs Região", xaxis_title="Ano", yaxis_title="CPI Score")
+    return fig_hist
+
+def criar_grafico_kmeans(df_ml, cols_validas, k):
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(df_ml[cols_validas])
+    kmeans = KMeans(n_clusters=k, random_state=42, n_init=10)
+    df_ml['Cluster'] = kmeans.fit_predict(X_scaled).astype(str)
+
+    fig_clus = px.scatter(
+        df_ml, x=cols_validas[1], y=cols_validas[0],
+        color="Cluster", hover_name="Country",
+        title=f"K-Means: {k} Clusters"
+    )
+    return fig_clus
 
 # --- 1. CONFIGURAÇÃO ---
 st.set_page_config(page_title="Global Corruption Tracker", page_icon="🌍", layout="wide")
@@ -12,10 +47,10 @@ st.set_page_config(page_title="Global Corruption Tracker", page_icon="🌍", lay
 # --- 2. CARREGAMENTO ---
 @st.cache_data
 def carregar_dados():
-    caminhos = ['datasets/dataset_dashboard.csv', '../datasets/dataset_dashboard.csv', 'dataset_dashboard.csv']
-    for caminho in caminhos:
-        if os.path.exists(caminho):
-            return pd.read_csv(caminho)
+    BASE_DIR = pathlib.Path(__file__).parent
+    caminho_csv = BASE_DIR / "datasets" / "dataset_dashboard.csv"
+    if caminho_csv.exists():
+        return pd.read_csv(caminho_csv)
     return None
 
 df_full = carregar_dados()
@@ -51,8 +86,10 @@ with tab1:
     # KPIs
     c1, c2, c3 = st.columns(3)
     c1.metric("Países na Amostra", len(df_filtrado))
-    c2.metric("Média Global CPI", f"{df_filtrado['CPI_Score'].mean():.1f}")
-    c3.metric("Média Imprensa", f"{df_filtrado.get('Press_Freedom_Score', pd.Series([0])).mean():.1f}")
+    c2.metric("Média Global CPI", f"{df_filtrado['CPI_Score'].mean():.1f}" if not df_filtrado.empty else "0.0")
+
+    media_imprensa = df_filtrado['Press_Freedom_Score'].dropna().mean() if 'Press_Freedom_Score' in df_filtrado.columns and not df_filtrado.empty else 0.0
+    c3.metric("Média Imprensa", f"{media_imprensa:.1f}")
 
     # Mapa
     fig_map = px.choropleth(
@@ -99,26 +136,10 @@ with tab2:
         k3.metric("Liberdade Imprensa", f"{atual['Press_Freedom_Score']:.1f}" if pd.notnull(atual.get('Press_Freedom_Score')) else "N/A")
         
         # Gráfico de Linha (Histórico)
-        fig_hist = go.Figure()
-        
-        # Linha do País
-        fig_hist.add_trace(go.Scatter(
-            x=df_pais['ano'], y=df_pais['CPI_Score'],
-            mode='lines+markers', name=pais_selecionado,
-            line=dict(color='blue', width=4)
-        ))
-        
-        # Média da Região (Contexto)
         continente_pais = atual['Continente']
         df_regiao = df_full[df_full['Continente'] == continente_pais].groupby('ano')['CPI_Score'].mean().reset_index()
         
-        fig_hist.add_trace(go.Scatter(
-            x=df_regiao['ano'], y=df_regiao['CPI_Score'],
-            mode='lines', name=f"Média {continente_pais}",
-            line=dict(color='gray', dash='dot')
-        ))
-        
-        fig_hist.update_layout(title=f"Evolução Histórica: {pais_selecionado} vs Região", xaxis_title="Ano", yaxis_title="CPI Score")
+        fig_hist = criar_grafico_historico(df_pais, df_regiao, pais_selecionado, continente_pais)
         st.plotly_chart(fig_hist, use_container_width=True)
         
     else:
@@ -153,14 +174,5 @@ with tab4:
         df_ml = df_filtrado.dropna(subset=cols_validas).copy()
         
         if len(df_ml) > 10:
-            scaler = StandardScaler()
-            X_scaled = scaler.fit_transform(df_ml[cols_validas])
-            kmeans = KMeans(n_clusters=k, random_state=42, n_init=10)
-            df_ml['Cluster'] = kmeans.fit_predict(X_scaled).astype(str)
-            
-            fig_clus = px.scatter(
-                df_ml, x=cols_validas[1], y=cols_validas[0],
-                color="Cluster", hover_name="Country",
-                title=f"K-Means: {k} Clusters"
-            )
+            fig_clus = criar_grafico_kmeans(df_ml, cols_validas, k)
             st.plotly_chart(fig_clus, use_container_width=True)
